@@ -109,6 +109,7 @@ export function App() {
         <h1>Agent Message Viewer</h1>
         <div className="header-controls">
           <select
+            name="sourceType"
             value={sourceType}
             onChange={(e) => handleSourceTypeChange(e.target.value as SourceType)}
           >
@@ -117,6 +118,7 @@ export function App() {
           </select>
 
           <select
+            name="selectedSource"
             value={selectedSource}
             onChange={(e) => handleSourceChange(e.target.value)}
           >
@@ -134,6 +136,7 @@ export function App() {
           </select>
 
           <input
+            name="urlFilter"
             type="text"
             placeholder="Filter by URL..."
             value={urlFilter}
