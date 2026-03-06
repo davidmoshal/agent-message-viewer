@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useImperativeHandle, forwardRef } from "react";
 import type { LogEntry, Message, ContentBlock } from "./types.ts";
 
 interface TokenInfo {
@@ -563,11 +563,17 @@ function Card({ card, expanded, onToggle }: { card: CardData; expanded: boolean;
   );
 }
 
+export interface CardsViewHandle {
+  toggleAll: () => void;
+  allExpanded: boolean;
+  hasCollapsible: boolean;
+}
+
 interface CardsViewProps {
   entries: LogEntry[];
 }
 
-export function CardsView({ entries }: CardsViewProps) {
+export const CardsView = forwardRef<CardsViewHandle, CardsViewProps>(function CardsView({ entries }, ref) {
   const cards = extractCards(entries);
   const [expandedSet, setExpandedSet] = useState<Set<number>>(new Set());
 
@@ -585,6 +591,12 @@ export function CardsView({ entries }: CardsViewProps) {
       setExpandedSet(new Set(collapsibleIndices));
     }
   }
+
+  useImperativeHandle(ref, () => ({
+    toggleAll,
+    allExpanded,
+    hasCollapsible: collapsibleIndices.length > 0,
+  }));
 
   function toggleCard(index: number) {
     setExpandedSet((prev) => {
@@ -610,27 +622,8 @@ export function CardsView({ entries }: CardsViewProps) {
 
   return (
     <div style={{ overflowY: "auto", height: "100%", padding: 20, maxWidth: 900, margin: "0 auto" }}>
-      <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 16, display: "flex", alignItems: "center", gap: 12 }}>
-        <span>
-          {cards.length} message cards from {entries.filter((e) => e.url?.includes("/v1/messages") && !e.url?.includes("count_tokens") && e.type === "request").length} API calls
-        </span>
-        {collapsibleIndices.length > 0 && (
-          <button
-            onClick={toggleAll}
-            style={{
-              background: "var(--bg-tertiary)",
-              color: "var(--accent)",
-              border: "1px solid var(--border)",
-              borderRadius: 4,
-              padding: "3px 10px",
-              fontSize: 11,
-              cursor: "pointer",
-              fontWeight: 500,
-            }}
-          >
-            {allExpanded ? "Collapse All" : "Expand All"}
-          </button>
-        )}
+      <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 16 }}>
+        {cards.length} message cards from {entries.filter((e) => e.url?.includes("/v1/messages") && !e.url?.includes("count_tokens") && e.type === "request").length} API calls
       </div>
       {cards.map((card, i) => (
         <Card
@@ -642,4 +635,4 @@ export function CardsView({ entries }: CardsViewProps) {
       ))}
     </div>
   );
-}
+});

@@ -3,6 +3,7 @@ import { Sidebar } from "./Sidebar.tsx";
 import { DetailPanel } from "./DetailPanel.tsx";
 import { SplitConversationView } from "./SplitConversationView.tsx";
 import { CardsView } from "./CardsView.tsx";
+import type { CardsViewHandle } from "./CardsView.tsx";
 import type { LogEntry } from "./types.ts";
 
 type SourceType = "sessions" | "jsonl";
@@ -20,6 +21,8 @@ export function App() {
   const [urlFilter, setUrlFilter] = useState("");
   const [messagesOnly, setMessagesOnly] = useState(false);
   const mainRef = useRef<HTMLDivElement>(null);
+  const cardsRef = useRef<CardsViewHandle>(null);
+  const [cardsReady, setCardsReady] = useState(0);
 
   // Load sessions and JSONL files on mount
   useEffect(() => {
@@ -164,29 +167,60 @@ export function App() {
             {tab === "cards" ? "Cards" : tab === "conversation" ? "Conversation" : "Raw Inspector"}
           </button>
         ))}
-        <button
-          className="view-tab"
-          style={{ marginLeft: "auto", fontSize: 11 }}
-          onClick={() => {
-            const main = mainRef.current;
-            if (!main) return;
-            // Find all scrollable elements and scroll them to bottom
-            const candidates = main.querySelectorAll("*");
-            for (const el of candidates) {
-              const htmlEl = el as HTMLElement;
-              if (htmlEl.scrollHeight > htmlEl.clientHeight + 10) {
-                htmlEl.scrollTop = htmlEl.scrollHeight;
+        <span style={{ marginLeft: "auto", display: "flex", gap: 4, alignItems: "center" }}>
+          {viewTab === "cards" && (
+            <button
+              className="view-tab"
+              style={{ fontSize: 11 }}
+              onClick={() => {
+                cardsRef.current?.toggleAll();
+                setCardsReady((n) => n + 1);
+              }}
+            >
+              {cardsRef.current?.allExpanded ? "Collapse All" : "Expand All"}
+            </button>
+          )}
+          <button
+            className="view-tab"
+            style={{ fontSize: 11 }}
+            onClick={() => {
+              const main = mainRef.current;
+              if (!main) return;
+              for (const el of main.querySelectorAll("*")) {
+                const h = el as HTMLElement;
+                if (h.scrollHeight > h.clientHeight + 10) h.scrollTop = 0;
               }
-            }
-          }}
-        >
-          Scroll to Bottom
-        </button>
+            }}
+          >
+            Top
+          </button>
+          <button
+            className="view-tab"
+            style={{ fontSize: 11 }}
+            onClick={() => {
+              const main = mainRef.current;
+              if (!main) return;
+              for (const el of main.querySelectorAll("*")) {
+                const h = el as HTMLElement;
+                if (h.scrollHeight > h.clientHeight + 10) h.scrollTop = h.scrollHeight;
+              }
+            }}
+          >
+            Bottom
+          </button>
+        </span>
       </div>
 
       <div className="main" ref={mainRef}>
         {viewTab === "cards" && (
-          <CardsView entries={entries} />
+          <CardsView
+            ref={(handle) => {
+              (cardsRef as any).current = handle;
+              // Trigger re-render so tab bar picks up the ref
+              if (handle && !cardsReady) setCardsReady((n) => n + 1);
+            }}
+            entries={entries}
+          />
         )}
         {viewTab === "conversation" && (
           <SplitConversationView entries={entries} />
