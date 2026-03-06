@@ -24,14 +24,16 @@ export function App() {
   const cardsRef = useRef<CardsViewHandle>(null);
   const [cardsReady, setCardsReady] = useState(0);
 
-  // Fetch session and JSONL file lists
+  // Fetch session and JSONL file lists (silently ignore errors from polling)
   const refreshSources = useCallback(() => {
     fetch("/api/sessions")
       .then((r) => r.json())
-      .then(setSessions);
+      .then(setSessions)
+      .catch(() => {});
     fetch("/api/jsonl")
       .then((r) => r.json())
-      .then(setJsonlFiles);
+      .then(setJsonlFiles)
+      .catch(() => {});
   }, []);
 
   // Load on mount + poll every 30s for new sessions
@@ -64,7 +66,7 @@ export function App() {
           setEntries(data);
           setLoading(false);
         })
-        .catch((e) => { if (e.name !== "AbortError") throw e; });
+        .catch((e) => { if (e.name !== "AbortError") setLoading(false); });
     } else {
       const params = new URLSearchParams();
       params.set("limit", "500");
@@ -75,7 +77,7 @@ export function App() {
           setEntries(data.entries);
           setLoading(false);
         })
-        .catch((e) => { if (e.name !== "AbortError") throw e; });
+        .catch((e) => { if (e.name !== "AbortError") setLoading(false); });
     }
 
     return () => controller.abort();
@@ -227,6 +229,12 @@ export function App() {
       </div>
 
       <div className="main" ref={mainRef}>
+        {loading && (
+          <div className="loading-overlay">
+            <div className="loading-spinner" />
+            Loading session data...
+          </div>
+        )}
         {viewTab === "cards" && (
           <CardsView
             ref={(handle) => {
