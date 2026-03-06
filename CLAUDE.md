@@ -25,14 +25,20 @@ bun test <file>          # run a single test file
 
 ## Architecture
 
-**Backend** (`server.ts`): Bun.serve() with API routes that read from the llm-interceptor log directory. Serves the React frontend via HTML import.
+**Backend** (`server.ts`): Bun.serve() with `routes` (HTML import) + `fetch` (API routes). Reads from the llm-interceptor log directory. Key server-side processing:
+- SSE chunk reassembly: streaming `/v1/messages` responses arrive as `response_chunk` entries which are reassembled into complete response objects with full content blocks
+- Response URL backfilling: response entries inherit `url`/`method` from their paired request via `id`/`request_id` matching
 
-**Frontend** (`index.html` + `src/`): React SPA that displays sessions and messages. Bundled automatically by Bun from HTML `<script>` tags.
+**Frontend** (`index.html` + `src/`): React SPA with three view tabs:
+- **Raw Inspector** (`Sidebar.tsx` + `DetailPanel.tsx`): HTTP-level view of all entries with Body/Headers/Messages/Response detail tabs
+- **Conversation** (`SplitConversationView.tsx`): Split view — turn list, user messages left, Claude responses right
+- **Cards** (`CardsView.tsx`): Sequential cards per message type (user, assistant, tool_use, tool_result, thinking) with expand/collapse
 
 **Data source:** `/Users/davem/Library/Logs/llm-interceptor/`
 - `all_captured_*.jsonl` — aggregated JSONL files, one JSON object per line
 - `session_*/` — directories with individual `NNN_request_*.json` and `NNN_response_*.json` files
-- Each entry has: `_session_id`, `type` (request|response), `id`/`request_id`, `timestamp`, `method`, `url`, `headers`, `body`
+- Entry types: `request`, `response`, `response_chunk` (SSE streaming), `response_meta` (latency/chunk count)
+- Each entry has: `_session_id`, `type`, `id`/`request_id`, `timestamp`, `method`, `url`, `headers`, `body`
 - Request/response pairs are linked by `id` (on request) matching `request_id` (on response)
 - The most interesting entries are those hitting `/v1/messages` — these contain actual LLM conversations with `body.messages`
 
