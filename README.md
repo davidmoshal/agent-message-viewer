@@ -2,6 +2,10 @@
 
 A React UI + Bun server for browsing and inspecting LLM agent messages captured by [llm-interceptor](https://github.com/chouzz/llm-interceptor).
 
+## Purpose
+
+Understand how AI coding agents (Claude Code, Cursor, Gemini) communicate with LLM APIs. Inspect the full conversation flow: prompts, responses, tool calls, caching behavior, and compaction effects.
+
 ## Setup
 
 ```sh
@@ -21,31 +25,64 @@ Open http://localhost:3456
 
 ## Views
 
-### Raw Inspector
-HTTP-level view of all captured requests and responses. Sidebar lists entries; detail panel shows Body, Headers, Messages (for LLM calls), and the paired Response.
+### Cards (Default)
+Sequential cards showing the conversation flow. Each card represents one content block with type badges and role-based coloring:
+- **User** messages (blue)
+- **Assistant** responses (green)
+- **Tool Use** — tool invocations with name and structured input (purple)
+- **Tool Result** — tool execution results with error indicators (purple)
+- **Thinking** — model reasoning, collapsed by default (orange)
+- **Image** — image block indicators with media type info
+
+Features: Expand/Collapse All, token usage with cache info display, scroll Top/Bottom buttons.
 
 ### Conversation
-Split view for LLM API calls. Left pane shows user messages, right pane shows Claude's response. Turn list on the far left lets you navigate between API calls. Shows model name and token usage per turn.
+Split view for LLM API calls:
+- Left column: User messages
+- Right column: Claude responses
+- Turn list sidebar for navigation
+- HR separators between turns
+- Model name and token usage per turn
 
-### Cards
-Sequential, formatted cards for each message in the conversation. Card types:
-- **User** — user prompts (blue)
-- **Claude** — assistant responses (green)
-- **Tool Call** — tool invocations with name and input (purple)
-- **Tool Result** — tool execution output (purple)
-- **Thinking** — model thinking blocks, collapsed by default (orange)
+### Raw Inspector
+HTTP-level debugging view:
+- Sidebar listing all entries with method badges (POST/GET/response)
+- Detail panel with tabs: Body (Tree/Raw JSON toggle), Headers, Messages, Response
+- Linked request/response pairs
 
 ## Data Source
 
 Reads from `/Users/davem/Library/Logs/llm-interceptor/`:
-- **Sessions** — `session_*/` directories with individual JSON files per request/response
-- **JSONL files** — `all_captured_*.jsonl` aggregated logs
+- **Session directories** — `session_*/` with individual JSON files per request/response
+- **JSONL files** — `all_captured_*.jsonl` aggregated logs (can be 1GB+)
 
-Streaming responses (SSE chunks) are automatically reassembled server-side into complete response objects.
+Sessions are discovered from both directory names and JSONL file contents. Large JSONL files are streamed efficiently.
+
+### SSE Chunk Reassembly
+Streaming LLM responses arrive as individual `response_chunk` entries. The server automatically reassembles these into complete response objects with full content blocks.
 
 ## Filtering
 
 - **Source type** — switch between Sessions and JSONL files
-- **Source selector** — pick which session or JSONL file to view
+- **Source selector** — pick which session or file to view
 - **URL filter** — text filter on request URLs
 - **/v1/messages toggle** — show only LLM API calls
+
+## Key Insight
+
+The Anthropic Messages API is stateless — the full conversation history is sent with every request. This means each request contains all previous messages. The Cards view shows only the last user message per turn to avoid redundancy.
+
+## Documentation
+
+- `docs/01.requirements.md` — Project requirements and data format
+- `docs/02.spec.md` — Anthropic Messages API specification
+- `docs/03.questions-and-answers.md` — Q&A about LLM agent communication
+- `docs/04.system-design.md` — System architecture and design
+
+## Tech Stack
+
+- **Runtime**: [Bun](https://bun.sh)
+- **Server**: `Bun.serve()` with HTML imports (auto-bundles TSX/CSS)
+- **Frontend**: React (TSX)
+- **JSON Viewer**: react-json-view-lite
+- **Styling**: CSS custom properties (GitHub-dark theme)

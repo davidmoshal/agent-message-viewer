@@ -24,8 +24,8 @@ export function App() {
   const cardsRef = useRef<CardsViewHandle>(null);
   const [cardsReady, setCardsReady] = useState(0);
 
-  // Load sessions and JSONL files on mount
-  useEffect(() => {
+  // Fetch session and JSONL file lists
+  const refreshSources = useCallback(() => {
     fetch("/api/sessions")
       .then((r) => r.json())
       .then(setSessions);
@@ -33,6 +33,13 @@ export function App() {
       .then((r) => r.json())
       .then(setJsonlFiles);
   }, []);
+
+  // Load on mount + poll every 30s for new sessions
+  useEffect(() => {
+    refreshSources();
+    const id = setInterval(refreshSources, 30000);
+    return () => clearInterval(id);
+  }, [refreshSources]);
 
   // Auto-select first source when list loads or source type changes
   useEffect(() => {
@@ -152,6 +159,14 @@ export function App() {
             onClick={() => setMessagesOnly(!messagesOnly)}
           >
             {messagesOnly ? "/v1/messages only" : "All URLs"}
+          </span>
+
+          <span
+            className="filter-tag"
+            onClick={refreshSources}
+            title="Refresh session list"
+          >
+            Refresh
           </span>
         </div>
       </header>
