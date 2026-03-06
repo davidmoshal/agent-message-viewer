@@ -405,6 +405,15 @@ body {
   color: var(--text-muted);
 }
 
+/* JSON tree view overrides */
+.json-tree-view {
+  font-size: 13px;
+}
+
+.json-tree-view * {
+  font-family: "SF Mono", "Fira Code", monospace !important;
+}
+
 /* Scrollbar */
 ::-webkit-scrollbar {
   width: 8px;

@@ -1,22 +1,5 @@
-import { useState } from "react";
+import { useState, useRef, useEffect } from "react";
 import type { LogEntry, Message, ContentBlock } from "./types.ts";
-
-function extractText(content: string | ContentBlock[]): string {
-  if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return JSON.stringify(content);
-  return content
-    .map((block) => {
-      if (block.type === "text") return block.text || "";
-      if (block.type === "thinking") return `[thinking: ${(block.thinking || "").slice(0, 100)}...]`;
-      if (block.type === "tool_use") return `[tool: ${block.name}]`;
-      if (block.type === "tool_result") {
-        const txt = typeof block.content === "string" ? block.content : JSON.stringify(block.content);
-        return `[tool_result: ${txt?.slice(0, 100)}...]`;
-      }
-      return JSON.stringify(block);
-    })
-    .join("\n");
-}
 
 interface ConversationTurn {
   request: LogEntry;
@@ -106,13 +89,35 @@ function ContentRenderer({ content }: { content: string | ContentBlock[] | null 
   );
 }
 
+function UserMessageContent({ msg }: { msg: Message }) {
+  if (typeof msg.content === "string") {
+    return <>{msg.content}</>;
+  }
+  return <ContentRenderer content={msg.content as ContentBlock[]} />;
+}
+
 interface SplitConversationViewProps {
   entries: LogEntry[];
 }
 
 export function SplitConversationView({ entries }: SplitConversationViewProps) {
   const turns = buildTurns(entries);
-  const [selectedTurn, setSelectedTurn] = useState<number>(0);
+  const turnRefs = useRef<Map<number, HTMLDivElement>>(new Map());
+  const [activeTurn, setActiveTurn] = useState<number>(0);
+
+  // Only extract the LAST user message per turn (new message, not accumulated history)
+  function getLastUserMessage(turn: ConversationTurn): Message | null {
+    const msgs = turn.userMessages;
+    return msgs.length > 0 ? msgs[msgs.length - 1] : null;
+  }
+
+  function scrollToTurn(index: number) {
+    setActiveTurn(index);
+    const el = turnRefs.current.get(index);
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }
 
   if (turns.length === 0) {
     return (
@@ -124,11 +129,9 @@ export function SplitConversationView({ entries }: SplitConversationViewProps) {
     );
   }
 
-  const turn = turns[selectedTurn];
-
   return (
     <div style={{ display: "flex", height: "100%", overflow: "hidden" }}>
-      {/* Turn list */}
+      {/* Turn list sidebar */}
       <div
         style={{
           width: 200,
@@ -142,8 +145,8 @@ export function SplitConversationView({ entries }: SplitConversationViewProps) {
         {turns.map((t, i) => (
           <div
             key={i}
-            className={`message-item ${i === selectedTurn ? "selected" : ""}`}
-            onClick={() => setSelectedTurn(i)}
+            className={`message-item ${i === activeTurn ? "selected" : ""}`}
+            onClick={() => scrollToTurn(i)}
           >
             <div style={{ fontSize: 12, fontWeight: 600 }}>Turn {i + 1}</div>
             <div style={{ fontSize: 11, color: "var(--text-muted)" }}>
@@ -158,69 +161,116 @@ export function SplitConversationView({ entries }: SplitConversationViewProps) {
         ))}
       </div>
 
-      {/* Split panes */}
-      <div style={{ flex: 1, display: "flex", overflow: "hidden" }}>
-        {/* User side */}
+      {/* Scrollable conversation area with two columns */}
+      <div style={{ flex: 1, overflowY: "auto", padding: 0 }}>
+        {/* Column headers */}
         <div
           style={{
-            flex: 1,
-            overflowY: "auto",
-            padding: 16,
-            borderRight: "1px solid var(--border)",
+            display: "flex",
+            position: "sticky",
+            top: 0,
+            zIndex: 10,
+            background: "var(--bg-secondary)",
+            borderBottom: "1px solid var(--border)",
           }}
         >
-          <h3 style={{ fontSize: 13, color: "var(--accent)", marginBottom: 12 }}>
-            User Messages ({turn.userMessages.length})
-          </h3>
-          {turn.userMessages.map((msg, i) => (
-            <div
-              key={i}
-              style={{
-                background: "var(--bg-secondary)",
-                border: "1px solid var(--border)",
-                borderRadius: 8,
-                padding: 12,
-                marginBottom: 12,
-                whiteSpace: "pre-wrap",
-                wordBreak: "break-word",
-                fontSize: 13,
-                lineHeight: 1.6,
-              }}
-            >
-              {typeof msg.content === "string" ? (
-                msg.content
-              ) : (
-                <ContentRenderer content={msg.content as ContentBlock[]} />
-              )}
-            </div>
-          ))}
-        </div>
-
-        {/* Claude side */}
-        <div style={{ flex: 1, overflowY: "auto", padding: 16 }}>
-          <h3 style={{ fontSize: 13, color: "var(--green)", marginBottom: 12 }}>
-            Claude Response
-            {turn.response && (
-              <span style={{ color: "var(--text-muted)", fontWeight: 400, fontSize: 11, marginLeft: 8 }}>
-                {turn.outputTokens > 0 && `${turn.outputTokens} tokens`}
-              </span>
-            )}
-          </h3>
-          <div
-            style={{
-              background: "var(--bg-secondary)",
-              border: "1px solid var(--border)",
-              borderRadius: 8,
-              padding: 12,
-              whiteSpace: "pre-wrap",
-              wordBreak: "break-word",
-              fontSize: 13,
-              lineHeight: 1.6,
-            }}
-          >
-            <ContentRenderer content={turn.assistantContent} />
+          <div style={{ flex: 1, padding: "8px 16px", fontSize: 13, fontWeight: 600, color: "var(--accent)" }}>
+            User Messages
+          </div>
+          <div style={{ flex: 1, padding: "8px 16px", fontSize: 13, fontWeight: 600, color: "var(--green)" }}>
+            Claude Responses
           </div>
         </div>
+
+        {turns.map((turn, i) => {
+          const lastUserMsg = getLastUserMessage(turn);
+          return (
+            <div
+              key={i}
+              ref={(el) => { if (el) turnRefs.current.set(i, el); }}
+            >
+              {/* HR separator before each turn */}
+              {i > 0 && (
+                <div style={{ padding: "0 16px" }}>
+                  <hr
+                    style={{
+                      border: "none",
+                      borderTop: "1px solid var(--border)",
+                      margin: "4px 0",
+                    }}
+                  />
+                </div>
+              )}
+
+              {/* Turn label */}
+              <div
+                style={{
+                  padding: "8px 16px 4px",
+                  fontSize: 11,
+                  color: "var(--text-muted)",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 8,
+                }}
+              >
+                <span style={{ fontWeight: 600 }}>Turn {i + 1}</span>
+                <span>{turn.model}</span>
+                {turn.inputTokens > 0 && <span>{turn.inputTokens} in / {turn.outputTokens} out tokens</span>}
+              </div>
+
+              {/* Two-column row */}
+              <div style={{ display: "flex", minHeight: 60 }}>
+                {/* User side */}
+                <div
+                  style={{
+                    flex: 1,
+                    padding: "8px 16px 16px",
+                    borderRight: "1px solid var(--border)",
+                  }}
+                >
+                  {lastUserMsg ? (
+                    <div
+                      style={{
+                        background: "var(--bg-secondary)",
+                        border: "1px solid var(--border)",
+                        borderRadius: 8,
+                        padding: 12,
+                        whiteSpace: "pre-wrap",
+                        wordBreak: "break-word",
+                        fontSize: 13,
+                        lineHeight: 1.6,
+                      }}
+                    >
+                      <UserMessageContent msg={lastUserMsg} />
+                    </div>
+                  ) : (
+                    <div style={{ color: "var(--text-muted)", fontSize: 12, fontStyle: "italic" }}>
+                      (no user message)
+                    </div>
+                  )}
+                </div>
+
+                {/* Claude side */}
+                <div style={{ flex: 1, padding: "8px 16px 16px" }}>
+                  <div
+                    style={{
+                      background: "var(--bg-secondary)",
+                      border: "1px solid var(--border)",
+                      borderRadius: 8,
+                      padding: 12,
+                      whiteSpace: "pre-wrap",
+                      wordBreak: "break-word",
+                      fontSize: 13,
+                      lineHeight: 1.6,
+                    }}
+                  >
+                    <ContentRenderer content={turn.assistantContent} />
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        })}
       </div>
     </div>
   );

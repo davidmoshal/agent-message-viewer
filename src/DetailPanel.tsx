@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { JsonView, darkStyles } from "react-json-view-lite";
+import "react-json-view-lite/dist/index.css";
 import { ConversationView } from "./ConversationView.tsx";
 import type { LogEntry, Message } from "./types.ts";
 
@@ -8,6 +10,38 @@ interface DetailPanelProps {
 }
 
 type Tab = "body" | "headers" | "messages" | "pair";
+
+function JsonDisplay({ data }: { data: unknown }) {
+  const [mode, setMode] = useState<"tree" | "raw">("tree");
+
+  return (
+    <div>
+      <div style={{ marginBottom: 8, display: "flex", gap: 4 }}>
+        <button
+          className={`detail-tab ${mode === "tree" ? "active" : ""}`}
+          onClick={() => setMode("tree")}
+          style={{ fontSize: 11, padding: "3px 10px" }}
+        >
+          Tree
+        </button>
+        <button
+          className={`detail-tab ${mode === "raw" ? "active" : ""}`}
+          onClick={() => setMode("raw")}
+          style={{ fontSize: 11, padding: "3px 10px" }}
+        >
+          Raw
+        </button>
+      </div>
+      {mode === "raw" ? (
+        <div className="json-view">{JSON.stringify(data, null, 2)}</div>
+      ) : (
+        <div className="json-view json-tree-view">
+          <JsonView data={data as object} style={darkStyles} />
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function DetailPanel({ entry, pair }: DetailPanelProps) {
   const [activeTab, setActiveTab] = useState<Tab>("body");
@@ -61,13 +95,9 @@ export function DetailPanel({ entry, pair }: DetailPanelProps) {
           ))}
       </div>
 
-      {currentTab === "body" && (
-        <div className="json-view">{JSON.stringify(entry.body, null, 2)}</div>
-      )}
+      {currentTab === "body" && <JsonDisplay data={entry.body} />}
 
-      {currentTab === "headers" && (
-        <div className="json-view">{JSON.stringify(entry.headers, null, 2)}</div>
-      )}
+      {currentTab === "headers" && <JsonDisplay data={entry.headers} />}
 
       {currentTab === "messages" && hasMessages && (
         <ConversationView messages={messages} />
@@ -79,9 +109,7 @@ export function DetailPanel({ entry, pair }: DetailPanelProps) {
         />
       )}
 
-      {currentTab === "pair" && pair && (
-        <div className="json-view">{JSON.stringify(pair.body, null, 2)}</div>
-      )}
+      {currentTab === "pair" && pair && <JsonDisplay data={pair.body} />}
     </div>
   );
 }
