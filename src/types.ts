@@ -1,6 +1,6 @@
 export interface LogEntry {
   _session_id: string | null;
-  type: "request" | "response";
+  type: string;
   id?: string;
   request_id?: string;
   timestamp: string;

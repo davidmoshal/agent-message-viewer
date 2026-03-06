@@ -7,7 +7,7 @@ const PORT = 3456;
 
 interface LogEntry {
   _session_id: string | null;
-  type: "request" | "response";
+  type: string; // request | response | response_chunk | response_meta
   id?: string;
   request_id?: string;
   timestamp: string;
@@ -16,6 +16,143 @@ interface LogEntry {
   status_code?: number;
   headers: Record<string, string>;
   body: unknown;
+  chunk_index?: number;
+  content?: unknown;
+}
+
+interface ContentBlock {
+  type: string;
+  text?: string;
+  thinking?: string;
+  name?: string;
+  id?: string;
+  input?: unknown;
+}
+
+// Reassemble streaming response chunks into a synthetic response entry
+function reassembleChunks(allEntries: LogEntry[]): LogEntry[] {
+  // Group chunks by request_id
+  const chunksByReq = new Map<string, LogEntry[]>();
+  const metaByReq = new Map<string, LogEntry>();
+  const hasFullResponse = new Set<string>();
+
+  for (const e of allEntries) {
+    if (e.type === "response" && e.request_id) {
+      hasFullResponse.add(e.request_id);
+    }
+    if (e.type === "response_chunk" && e.request_id) {
+      const list = chunksByReq.get(e.request_id) || [];
+      list.push(e);
+      chunksByReq.set(e.request_id, list);
+    }
+    if (e.type === "response_meta" && e.request_id) {
+      metaByReq.set(e.request_id, e);
+    }
+  }
+
+  // Build synthetic responses for requests that only have chunks
+  const syntheticResponses: LogEntry[] = [];
+
+  for (const [reqId, chunks] of chunksByReq) {
+    if (hasFullResponse.has(reqId)) continue;
+
+    // Sort by chunk_index
+    chunks.sort((a, b) => (a.chunk_index || 0) - (b.chunk_index || 0));
+
+    // Reconstruct the response by processing Anthropic SSE events
+    let model = "";
+    let usage: Record<string, unknown> = {};
+    const contentBlocks: ContentBlock[] = [];
+    let currentBlockIndex = -1;
+
+    for (const chunk of chunks) {
+      const evt = chunk.content as Record<string, unknown> | undefined;
+      if (!evt) continue;
+
+      switch (evt.type) {
+        case "message_start": {
+          const msg = evt.message as Record<string, unknown>;
+          if (msg) {
+            model = (msg.model as string) || "";
+            if (msg.usage) usage = { ...usage, ...(msg.usage as Record<string, unknown>) };
+          }
+          break;
+        }
+        case "content_block_start": {
+          currentBlockIndex = (evt.index as number) ?? contentBlocks.length;
+          const block = evt.content_block as ContentBlock;
+          if (block) {
+            contentBlocks[currentBlockIndex] = { ...block };
+            // Initialize input as empty string for tool_use so partial_json deltas can concatenate
+            if (block.type === "tool_use") {
+              contentBlocks[currentBlockIndex].input = "";
+            }
+          }
+          break;
+        }
+        case "content_block_delta": {
+          const idx = (evt.index as number) ?? currentBlockIndex;
+          const delta = evt.delta as Record<string, unknown>;
+          if (delta && contentBlocks[idx]) {
+            if (delta.type === "text_delta" && delta.text) {
+              contentBlocks[idx].text = (contentBlocks[idx].text || "") + delta.text;
+            }
+            if (delta.type === "input_json_delta" && delta.partial_json) {
+              const existing = contentBlocks[idx].input as string || "";
+              contentBlocks[idx].input = existing + delta.partial_json;
+            }
+            if (delta.type === "thinking_delta" && delta.thinking) {
+              contentBlocks[idx].thinking = (contentBlocks[idx].thinking || "") + delta.thinking;
+            }
+          }
+          break;
+        }
+        case "message_delta": {
+          const deltaUsage = (evt as Record<string, unknown>).usage;
+          if (deltaUsage) usage = { ...usage, ...(deltaUsage as Record<string, unknown>) };
+          break;
+        }
+      }
+    }
+
+    // Parse any JSON input strings for tool_use blocks
+    for (const block of contentBlocks) {
+      if (block.type === "tool_use" && typeof block.input === "string") {
+        try {
+          block.input = JSON.parse(block.input);
+        } catch {
+          // leave as string
+        }
+      }
+    }
+
+    const meta = metaByReq.get(reqId);
+    syntheticResponses.push({
+      _session_id: chunks[0]._session_id,
+      type: "response",
+      request_id: reqId,
+      timestamp: chunks[chunks.length - 1].timestamp,
+      status_code: meta?.status_code || chunks[0].status_code || 200,
+      headers: {},
+      body: {
+        model,
+        content: contentBlocks,
+        usage,
+        _reassembled: true,
+      },
+    });
+  }
+
+  // Filter out chunks and meta, add synthetic responses
+  const result = allEntries.filter(
+    (e) => e.type !== "response_chunk" && e.type !== "response_meta",
+  );
+  result.push(...syntheticResponses);
+
+  // Sort by timestamp
+  result.sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+
+  return result;
 }
 
 async function getSessions(): Promise<string[]> {
@@ -51,7 +188,7 @@ async function getSessionMessages(sessionId: string): Promise<LogEntry[]> {
     const content = await Bun.file(join(dir, file)).json();
     messages.push(content);
   }
-  return backfillResponseUrls(messages);
+  return backfillResponseUrls(reassembleChunks(messages));
 }
 
 async function getJsonlFiles(): Promise<string[]> {
@@ -73,7 +210,7 @@ async function getJsonlEntries(
   const lines = text.trim().split("\n");
 
   let parsed = backfillResponseUrls(
-    lines.map((line) => JSON.parse(line) as LogEntry),
+    reassembleChunks(lines.map((line) => JSON.parse(line) as LogEntry)),
   );
 
   if (urlFilter) {

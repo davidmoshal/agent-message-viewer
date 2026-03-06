@@ -1,12 +1,16 @@
 import { useState, useEffect, useCallback } from "react";
 import { Sidebar } from "./Sidebar.tsx";
 import { DetailPanel } from "./DetailPanel.tsx";
+import { SplitConversationView } from "./SplitConversationView.tsx";
+import { CardsView } from "./CardsView.tsx";
 import type { LogEntry } from "./types.ts";
 
-type ViewMode = "sessions" | "jsonl";
+type SourceType = "sessions" | "jsonl";
+type ViewTab = "raw" | "conversation" | "cards";
 
 export function App() {
-  const [viewMode, setViewMode] = useState<ViewMode>("sessions");
+  const [sourceType, setSourceType] = useState<SourceType>("sessions");
+  const [viewTab, setViewTab] = useState<ViewTab>("raw");
   const [sessions, setSessions] = useState<string[]>([]);
   const [jsonlFiles, setJsonlFiles] = useState<string[]>([]);
   const [selectedSource, setSelectedSource] = useState<string>("");
@@ -26,13 +30,13 @@ export function App() {
       .then(setJsonlFiles);
   }, []);
 
-  // Auto-select first source when list loads or view mode changes
+  // Auto-select first source when list loads or source type changes
   useEffect(() => {
-    const list = viewMode === "sessions" ? sessions : jsonlFiles;
+    const list = sourceType === "sessions" ? sessions : jsonlFiles;
     if (list.length > 0 && !selectedSource) {
       setSelectedSource(list[0]);
     }
-  }, [sessions, jsonlFiles, viewMode]); // deliberately exclude selectedSource
+  }, [sessions, jsonlFiles, sourceType]); // deliberately exclude selectedSource
 
   // Load entries when source changes
   useEffect(() => {
@@ -42,7 +46,7 @@ export function App() {
 
     const controller = new AbortController();
 
-    if (viewMode === "sessions") {
+    if (sourceType === "sessions") {
       fetch(`/api/sessions/${selectedSource}`, { signal: controller.signal })
         .then((r) => r.json())
         .then((data) => {
@@ -64,10 +68,10 @@ export function App() {
     }
 
     return () => controller.abort();
-  }, [selectedSource, viewMode, messagesOnly]);
+  }, [selectedSource, sourceType, messagesOnly]);
 
-  const handleViewModeChange = useCallback((mode: ViewMode) => {
-    setViewMode(mode);
+  const handleSourceTypeChange = useCallback((type: SourceType) => {
+    setSourceType(type);
     setSelectedSource("");
     setEntries([]);
     setSelectedEntry(null);
@@ -105,8 +109,8 @@ export function App() {
         <h1>Agent Message Viewer</h1>
         <div className="header-controls">
           <select
-            value={viewMode}
-            onChange={(e) => handleViewModeChange(e.target.value as ViewMode)}
+            value={sourceType}
+            onChange={(e) => handleSourceTypeChange(e.target.value as SourceType)}
           >
             <option value="sessions">Sessions</option>
             <option value="jsonl">JSONL Files</option>
@@ -116,7 +120,7 @@ export function App() {
             value={selectedSource}
             onChange={(e) => handleSourceChange(e.target.value)}
           >
-            {viewMode === "sessions"
+            {sourceType === "sessions"
               ? sessions.map((s) => (
                   <option key={s} value={s}>
                     {s}
@@ -145,14 +149,37 @@ export function App() {
         </div>
       </header>
 
+      {/* View tabs */}
+      <div className="view-tabs">
+        {(["raw", "conversation", "cards"] as ViewTab[]).map((tab) => (
+          <button
+            key={tab}
+            className={`view-tab ${viewTab === tab ? "active" : ""}`}
+            onClick={() => setViewTab(tab)}
+          >
+            {tab === "raw" ? "Raw Inspector" : tab === "conversation" ? "Conversation" : "Cards"}
+          </button>
+        ))}
+      </div>
+
       <div className="main">
-        <Sidebar
-          entries={filteredEntries}
-          selectedEntry={selectedEntry}
-          onSelect={setSelectedEntry}
-          loading={loading}
-        />
-        <DetailPanel entry={selectedEntry} pair={selectedEntry ? findPair(selectedEntry) : null} />
+        {viewTab === "raw" && (
+          <>
+            <Sidebar
+              entries={filteredEntries}
+              selectedEntry={selectedEntry}
+              onSelect={setSelectedEntry}
+              loading={loading}
+            />
+            <DetailPanel entry={selectedEntry} pair={selectedEntry ? findPair(selectedEntry) : null} />
+          </>
+        )}
+        {viewTab === "conversation" && (
+          <SplitConversationView entries={entries} />
+        )}
+        {viewTab === "cards" && (
+          <CardsView entries={entries} />
+        )}
       </div>
     </div>
   );
