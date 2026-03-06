@@ -22,6 +22,15 @@ export interface ContentBlock {
   thinking?: string;
   name?: string;
   id?: string;
+  tool_use_id?: string;
   input?: unknown;
   content?: string | ContentBlock[];
+  source?: {
+    type?: string;
+    media_type?: string;
+    data?: string;
+    url?: string;
+    width?: number;
+    height?: number;
+  };
 }

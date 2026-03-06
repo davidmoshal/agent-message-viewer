@@ -157,11 +157,46 @@ function reassembleChunks(allEntries: LogEntry[]): LogEntry[] {
 
 async function getSessions(): Promise<string[]> {
   const entries = await readdir(LOG_DIR, { withFileTypes: true });
-  return entries
+  const dirSessions = entries
     .filter((e) => e.isDirectory() && e.name.startsWith("session_"))
-    .map((e) => e.name)
+    .map((e) => e.name);
+
+  // Also scan JSONL files for sessions that don't have directories
+  const jsonlFiles = entries
+    .filter((e) => e.name.startsWith("all_captured_") && e.name.endsWith(".jsonl"));
+
+  const allSessionIds = new Set(dirSessions);
+  for (const f of jsonlFiles) {
+    const sessions = await getJsonlSessions(f.name);
+    for (const s of sessions) allSessionIds.add(s);
+  }
+
+  return [...allSessionIds].sort().reverse();
+}
+
+// Track which sessions are in directories vs only in JSONL
+async function findSessionSource(sessionId: string): Promise<{ type: "dir" | "jsonl"; jsonlFile?: string }> {
+  const dirPath = join(LOG_DIR, sessionId);
+  try {
+    const files = await readdir(dirPath);
+    if (files.length > 0) return { type: "dir" };
+  } catch {}
+
+  // Search JSONL files for this session
+  const allFiles = await readdir(LOG_DIR);
+  const jsonlFiles = allFiles
+    .filter((f) => f.startsWith("all_captured_") && f.endsWith(".jsonl"))
     .sort()
     .reverse();
+
+  for (const f of jsonlFiles) {
+    const sessions = await getJsonlSessions(f);
+    if (sessions.includes(sessionId)) {
+      return { type: "jsonl", jsonlFile: f };
+    }
+  }
+
+  return { type: "dir" }; // fallback
 }
 
 function backfillResponseUrls(entries: LogEntry[]): LogEntry[] {
@@ -199,6 +234,102 @@ async function getJsonlFiles(): Promise<string[]> {
     .reverse();
 }
 
+// Cache for JSONL session lists (cleared on file size change)
+const jsonlSessionCache = new Map<string, { size: number; sessions: string[] }>();
+
+// Get unique session IDs from a JSONL file
+async function getJsonlSessions(filename: string): Promise<string[]> {
+  const filepath = join(LOG_DIR, filename);
+  const file = Bun.file(filepath);
+  const size = file.size;
+
+  // Check cache
+  const cached = jsonlSessionCache.get(filename);
+  if (cached && cached.size === size) return cached.sessions;
+
+  const sessions = new Set<string>();
+
+  if (size <= 50 * 1024 * 1024) {
+    // Small file: read all lines
+    const text = await file.text();
+    for (const line of text.trim().split("\n")) {
+      try {
+        const d = JSON.parse(line);
+        if (d._session_id) sessions.add(d._session_id);
+      } catch {}
+    }
+  } else {
+    // Large file: use regex on streamed text to extract session IDs without full JSON parse
+    const stream = file.stream();
+    const decoder = new TextDecoder();
+    let leftover = "";
+    const sessionRegex = /"_session_id"\s*:\s*"(session_[^"]+)"/;
+    for await (const chunk of stream) {
+      leftover += decoder.decode(chunk, { stream: true });
+      const lines = leftover.split("\n");
+      leftover = lines.pop() || "";
+      for (const line of lines) {
+        const match = sessionRegex.exec(line);
+        if (match) sessions.add(match[1]);
+      }
+    }
+    if (leftover.trim()) {
+      const match = sessionRegex.exec(leftover);
+      if (match) sessions.add(match[1]);
+    }
+  }
+
+  const result = [...sessions].sort().reverse();
+  jsonlSessionCache.set(filename, { size, sessions: result });
+  return result;
+}
+
+// Read entries from JSONL filtered by session ID (streams efficiently for large files)
+async function getJsonlBySession(
+  filename: string,
+  sessionId: string,
+  limit = 2000,
+): Promise<LogEntry[]> {
+  const filepath = join(LOG_DIR, filename);
+  const file = Bun.file(filepath);
+  const size = file.size;
+
+  const entries: LogEntry[] = [];
+
+  if (size <= 50 * 1024 * 1024) {
+    // Small file: read all
+    const text = await file.text();
+    for (const line of text.trim().split("\n")) {
+      try {
+        const d = JSON.parse(line) as LogEntry;
+        if (d._session_id === sessionId) entries.push(d);
+      } catch {}
+    }
+  } else {
+    // Large file: stream line by line
+    const stream = file.stream();
+    const decoder = new TextDecoder();
+    let leftover = "";
+    for await (const chunk of stream) {
+      leftover += decoder.decode(chunk, { stream: true });
+      const lines = leftover.split("\n");
+      leftover = lines.pop() || "";
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        // Quick check before full parse
+        if (!line.includes(sessionId)) continue;
+        try {
+          const d = JSON.parse(line) as LogEntry;
+          if (d._session_id === sessionId) entries.push(d);
+        } catch {}
+      }
+      if (entries.length > limit * 10) break; // safety limit
+    }
+  }
+
+  return backfillResponseUrls(reassembleChunks(entries)).slice(0, limit);
+}
+
 async function getJsonlEntries(
   filename: string,
   offset = 0,
@@ -206,7 +337,17 @@ async function getJsonlEntries(
   urlFilter?: string,
 ): Promise<{ entries: LogEntry[]; total: number }> {
   const filepath = join(LOG_DIR, filename);
-  const text = await Bun.file(filepath).text();
+  const file = Bun.file(filepath);
+
+  // Refuse to load files > 50MB without session filter
+  if (file.size > 50 * 1024 * 1024) {
+    return {
+      entries: [],
+      total: 0,
+    };
+  }
+
+  const text = await file.text();
   const lines = text.trim().split("\n");
 
   let parsed = backfillResponseUrls(
@@ -242,6 +383,11 @@ const server = Bun.serve({
       if (!sessionId || sessionId.includes("..")) {
         return Response.json({ error: "Invalid session" }, { status: 400 });
       }
+      const source = await findSessionSource(sessionId);
+      if (source.type === "jsonl" && source.jsonlFile) {
+        const entries = await getJsonlBySession(source.jsonlFile, sessionId);
+        return Response.json(entries);
+      }
       const messages = await getSessionMessages(sessionId);
       return Response.json(messages);
     }
@@ -249,6 +395,29 @@ const server = Bun.serve({
     if (path === "/api/jsonl") {
       const files = await getJsonlFiles();
       return Response.json(files);
+    }
+
+    // Get sessions within a JSONL file
+    if (path.match(/^\/api\/jsonl\/[^/]+\/sessions$/)) {
+      const filename = path.split("/api/jsonl/")[1].replace("/sessions", "");
+      if (!filename || filename.includes("..")) {
+        return Response.json({ error: "Invalid filename" }, { status: 400 });
+      }
+      const sessions = await getJsonlSessions(filename);
+      return Response.json(sessions);
+    }
+
+    // Get entries from a JSONL file filtered by session
+    if (path.match(/^\/api\/jsonl\/[^/]+\/session\/[^/]+$/)) {
+      const parts = path.split("/api/jsonl/")[1].split("/session/");
+      const filename = parts[0];
+      const sessionId = parts[1];
+      if (!filename || filename.includes("..") || !sessionId) {
+        return Response.json({ error: "Invalid request" }, { status: 400 });
+      }
+      const limit = parseInt(url.searchParams.get("limit") || "2000");
+      const entries = await getJsonlBySession(filename, sessionId, limit);
+      return Response.json(entries);
     }
 
     if (path.startsWith("/api/jsonl/")) {

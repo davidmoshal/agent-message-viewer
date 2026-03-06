@@ -6,11 +6,11 @@ import { CardsView } from "./CardsView.tsx";
 import type { LogEntry } from "./types.ts";
 
 type SourceType = "sessions" | "jsonl";
-type ViewTab = "raw" | "conversation" | "cards";
+type ViewTab = "cards" | "conversation" | "raw";
 
 export function App() {
   const [sourceType, setSourceType] = useState<SourceType>("sessions");
-  const [viewTab, setViewTab] = useState<ViewTab>("raw");
+  const [viewTab, setViewTab] = useState<ViewTab>("cards");
   const [sessions, setSessions] = useState<string[]>([]);
   const [jsonlFiles, setJsonlFiles] = useState<string[]>([]);
   const [selectedSource, setSelectedSource] = useState<string>("");
@@ -154,18 +154,24 @@ export function App() {
 
       {/* View tabs */}
       <div className="view-tabs">
-        {(["raw", "conversation", "cards"] as ViewTab[]).map((tab) => (
+        {(["cards", "conversation", "raw"] as ViewTab[]).map((tab) => (
           <button
             key={tab}
             className={`view-tab ${viewTab === tab ? "active" : ""}`}
             onClick={() => setViewTab(tab)}
           >
-            {tab === "raw" ? "Raw Inspector" : tab === "conversation" ? "Conversation" : "Cards"}
+            {tab === "cards" ? "Cards" : tab === "conversation" ? "Conversation" : "Raw Inspector"}
           </button>
         ))}
       </div>
 
       <div className="main">
+        {viewTab === "cards" && (
+          <CardsView entries={entries} />
+        )}
+        {viewTab === "conversation" && (
+          <SplitConversationView entries={entries} />
+        )}
         {viewTab === "raw" && (
           <>
             <Sidebar
@@ -176,12 +182,6 @@ export function App() {
             />
             <DetailPanel entry={selectedEntry} pair={selectedEntry ? findPair(selectedEntry) : null} />
           </>
-        )}
-        {viewTab === "conversation" && (
-          <SplitConversationView entries={entries} />
-        )}
-        {viewTab === "cards" && (
-          <CardsView entries={entries} />
         )}
       </div>
     </div>
