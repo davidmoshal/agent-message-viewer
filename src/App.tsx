@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { Sidebar } from "./Sidebar.tsx";
 import { DetailPanel } from "./DetailPanel.tsx";
 import { SplitConversationView } from "./SplitConversationView.tsx";
@@ -19,6 +19,7 @@ export function App() {
   const [loading, setLoading] = useState(false);
   const [urlFilter, setUrlFilter] = useState("");
   const [messagesOnly, setMessagesOnly] = useState(false);
+  const mainRef = useRef<HTMLDivElement>(null);
 
   // Load sessions and JSONL files on mount
   useEffect(() => {
@@ -163,9 +164,27 @@ export function App() {
             {tab === "cards" ? "Cards" : tab === "conversation" ? "Conversation" : "Raw Inspector"}
           </button>
         ))}
+        <button
+          className="view-tab"
+          style={{ marginLeft: "auto", fontSize: 11 }}
+          onClick={() => {
+            const main = mainRef.current;
+            if (!main) return;
+            // Find all scrollable elements and scroll them to bottom
+            const candidates = main.querySelectorAll("*");
+            for (const el of candidates) {
+              const htmlEl = el as HTMLElement;
+              if (htmlEl.scrollHeight > htmlEl.clientHeight + 10) {
+                htmlEl.scrollTop = htmlEl.scrollHeight;
+              }
+            }
+          }}
+        >
+          Scroll to Bottom
+        </button>
       </div>
 
-      <div className="main">
+      <div className="main" ref={mainRef}>
         {viewTab === "cards" && (
           <CardsView entries={entries} />
         )}

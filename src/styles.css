@@ -112,7 +112,11 @@ body {
   border-bottom: 1px solid var(--border);
   padding: 0 20px;
   flex-shrink: 0;
+  position: sticky;
+  top: 0;
+  z-index: 100;
 }
+
 
 .view-tab {
   padding: 10px 18px;
